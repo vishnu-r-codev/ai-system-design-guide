@@ -1126,8 +1126,220 @@
         return `<span class="inline-icon-wrap tone-${tone}" aria-hidden="true"><svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${def.paths}</svg></span>`;
     }
 
-    function buildCaseEdgeGeometry(fromNode, toNode, edgeIdx, allEdges, allNodes) {
-        // Detect parallel / bidirectional edges between the same two nodes
+    function parseDiagramViewBox(vbStr) {
+        const parts = String(vbStr || "0 0 960 440")
+            .trim()
+            .split(/[\s,]+/)
+            .map(Number);
+        if (parts.length === 4 && parts.every(Number.isFinite)) {
+            return { vx: parts[0], vy: parts[1], vw: parts[2], vh: parts[3] };
+        }
+        return { vx: 0, vy: 0, vw: 960, vh: 440 };
+    }
+
+    function computePortStagger(allEdges, edgeIdx, nodeId, role) {
+        const target = allEdges[edgeIdx];
+        const group = allEdges.filter((e) => (role === "from" ? e.from === nodeId : e.to === nodeId));
+        if (group.length <= 1) return 0;
+        const idx = group.indexOf(target);
+        const span = Math.min(28, (group.length - 1) * 12);
+        return -span / 2 + (idx / (group.length - 1)) * span;
+    }
+
+    function simplifyOrthoPoints(pts) {
+        if (!pts || pts.length <= 2) return pts || [];
+        const clean = [pts[0]];
+        for (let i = 1; i < pts.length; i++) {
+            const prev = clean[clean.length - 1];
+            const cur = pts[i];
+            if (Math.hypot(cur.x - prev.x, cur.y - prev.y) < 0.5) continue;
+            if (clean.length >= 2) {
+                const pprev = clean[clean.length - 2];
+                const sameX = Math.abs(pprev.x - prev.x) < 0.5 && Math.abs(prev.x - cur.x) < 0.5;
+                const sameY = Math.abs(pprev.y - prev.y) < 0.5 && Math.abs(prev.y - cur.y) < 0.5;
+                if (sameX || sameY) {
+                    clean[clean.length - 1] = cur;
+                    continue;
+                }
+            }
+            clean.push(cur);
+        }
+        return clean;
+    }
+
+    function pointsToRoundedSvgPath(rawPts, cornerRadius) {
+        const pts = simplifyOrthoPoints(rawPts);
+        if (pts.length < 2) return "";
+        if (pts.length === 2) {
+            return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}`;
+        }
+        let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+        for (let i = 1; i < pts.length - 1; i++) {
+            const p0 = pts[i - 1];
+            const p1 = pts[i];
+            const p2 = pts[i + 1];
+            const dx1 = p1.x - p0.x;
+            const dy1 = p1.y - p0.y;
+            const dx2 = p2.x - p1.x;
+            const dy2 = p2.y - p1.y;
+            const len1 = Math.hypot(dx1, dy1);
+            const len2 = Math.hypot(dx2, dy2);
+            const r = Math.min(cornerRadius || 8, len1 * 0.42, len2 * 0.42);
+            if (r < 1.2 || len1 < 1 || len2 < 1) {
+                d += ` L ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+                continue;
+            }
+            const sx = p1.x - (dx1 / len1) * r;
+            const sy = p1.y - (dy1 / len1) * r;
+            const ex = p1.x + (dx2 / len2) * r;
+            const ey = p1.y + (dy2 / len2) * r;
+            d += ` L ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}, ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+        }
+        const last = pts[pts.length - 1];
+        d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+        return d;
+    }
+
+    function getClearCorridors(allNodes, bounds) {
+        // Horizontal Y lanes (top, inter-row gaps, bottom)
+        const yIntervals = allNodes
+            .map((n) => [n.y, n.y + n.h])
+            .sort((a, b) => a[0] - b[0]);
+        const mergedY = [];
+        yIntervals.forEach(([s, e]) => {
+            if (!mergedY.length || s > mergedY[mergedY.length - 1][1] + 8) {
+                mergedY.push([s, e]);
+            } else {
+                mergedY[mergedY.length - 1][1] = Math.max(mergedY[mergedY.length - 1][1], e);
+            }
+        });
+
+        const clearYs = [];
+        const minNodeY = mergedY.length ? mergedY[0][0] : bounds.vy + 40;
+        const maxNodeY = mergedY.length ? mergedY[mergedY.length - 1][1] : bounds.vh - 40;
+        if (minNodeY - bounds.vy >= 20) {
+            clearYs.push(Math.max(bounds.vy + 16, Math.round((bounds.vy + minNodeY) / 2)));
+        }
+        for (let i = 0; i < mergedY.length - 1; i++) {
+            const gap = mergedY[i + 1][0] - mergedY[i][1];
+            if (gap >= 16) {
+                clearYs.push(Math.round((mergedY[i][1] + mergedY[i + 1][0]) / 2));
+            }
+        }
+        if (bounds.vy + bounds.vh - maxNodeY >= 20) {
+            clearYs.push(Math.min(bounds.vy + bounds.vh - 16, Math.round((maxNodeY + bounds.vy + bounds.vh) / 2)));
+        }
+
+        // Vertical X lanes (inter-column gaps + side margins)
+        const xIntervals = allNodes
+            .map((n) => [n.x, n.x + n.w])
+            .sort((a, b) => a[0] - b[0]);
+        const mergedX = [];
+        xIntervals.forEach(([s, e]) => {
+            if (!mergedX.length || s > mergedX[mergedX.length - 1][1] + 8) {
+                mergedX.push([s, e]);
+            } else {
+                mergedX[mergedX.length - 1][1] = Math.max(mergedX[mergedX.length - 1][1], e);
+            }
+        });
+
+        const clearXs = [];
+        const minNodeX = mergedX.length ? mergedX[0][0] : bounds.vx + 20;
+        const maxNodeX = mergedX.length ? mergedX[mergedX.length - 1][1] : bounds.vx + bounds.vw - 20;
+        if (minNodeX - bounds.vx >= 16) clearXs.push(bounds.vx + 10);
+        for (let i = 0; i < mergedX.length - 1; i++) {
+            const gap = mergedX[i + 1][0] - mergedX[i][1];
+            if (gap >= 14) {
+                clearXs.push(Math.round((mergedX[i][1] + mergedX[i + 1][0]) / 2));
+            }
+        }
+        if (bounds.vx + bounds.vw - maxNodeX >= 16) clearXs.push(bounds.vx + bounds.vw - 10);
+
+        return { clearYs, clearXs };
+    }
+
+    function segmentHitsBox(p1, p2, box, pad) {
+        const bx1 = box.x - pad;
+        const bx2 = box.x + box.w + pad;
+        const by1 = box.y - pad;
+        const by2 = box.y + box.h + pad;
+        const minX = Math.min(p1.x, p2.x);
+        const maxX = Math.max(p1.x, p2.x);
+        const minY = Math.min(p1.y, p2.y);
+        const maxY = Math.max(p1.y, p2.y);
+        return maxX > bx1 && minX < bx2 && maxY > by1 && minY < by2;
+    }
+
+    function scoreOrthoCandidate(rawPts, fromNode, toNode, allNodes, bounds, usedLanes) {
+        const pts = simplifyOrthoPoints(rawPts);
+        if (pts.length < 2) return Infinity;
+        let nodeHits = 0;
+        let outOfBounds = 0;
+        let totalLen = 0;
+        let crowd = 0;
+
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i];
+            const b = pts[i + 1];
+            const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+            totalLen += segLen;
+
+            // Check strict bounds
+            if (
+                Math.min(a.x, b.x) < bounds.vx + 4 ||
+                Math.max(a.x, b.x) > bounds.vx + bounds.vw - 4 ||
+                Math.min(a.y, b.y) < bounds.vy + 4 ||
+                Math.max(a.y, b.y) > bounds.vy + bounds.vh - 4
+            ) {
+                outOfBounds++;
+            }
+
+            // Check collisions against intermediate nodes (+7px aura)
+            for (let nIdx = 0; nIdx < allNodes.length; nIdx++) {
+                const n = allNodes[nIdx];
+                if (n.id === fromNode.id || n.id === toNode.id) {
+                    // Only forbid interior middle segments from re-entering own endpoints
+                    if (i > 0 && i < pts.length - 2 && segmentHitsBox(a, b, n, 4)) {
+                        nodeHits++;
+                    }
+                    continue;
+                }
+                if (segmentHitsBox(a, b, n, 7)) {
+                    nodeHits++;
+                }
+            }
+
+            // Crowd penalty for sharing the same axis coordinate with an already-routed edge
+            const isHoriz = Math.abs(a.y - b.y) < 0.5;
+            const isVert = Math.abs(a.x - b.x) < 0.5;
+            if (usedLanes && segLen > 24) {
+                usedLanes.forEach((u) => {
+                    if (isHoriz && u.horiz && Math.abs(u.coord - a.y) < 7) {
+                        const overlap = Math.min(Math.max(a.x, b.x), u.max) - Math.max(Math.min(a.x, b.x), u.min);
+                        if (overlap > 16) crowd += 45;
+                    } else if (isVert && !u.horiz && Math.abs(u.coord - a.x) < 7) {
+                        const overlap = Math.min(Math.max(a.y, b.y), u.max) - Math.max(Math.min(a.y, b.y), u.min);
+                        if (overlap > 16) crowd += 45;
+                    }
+                });
+            }
+        }
+
+        // Ensure final arrival segment has clean perpendicular length (>=12px) for arrowhead
+        const tailA = pts[pts.length - 2];
+        const tailB = pts[pts.length - 1];
+        const tailLen = Math.hypot(tailB.x - tailA.x, tailB.y - tailA.y);
+        const shortTailPenalty = tailLen < 12 ? 300 : 0;
+
+        const bends = Math.max(0, pts.length - 2);
+        return nodeHits * 10000 + outOfBounds * 5000 + shortTailPenalty + bends * 42 + totalLen * 0.5 + crowd;
+    }
+
+    function buildCaseEdgeGeometry(fromNode, toNode, edgeIdx, allEdges, allNodes, bounds, usedLanes, staggerIdx) {
+        const b = bounds || { vx: 0, vy: 0, vw: 960, vh: 440 };
+        const corridors = getClearCorridors(allNodes, b);
+
+        // Stagger shared ports & bidirectional pairs so parallel lines stay separated
         const matching = allEdges.filter(
             (e) =>
                 (e.from === fromNode.id && e.to === toNode.id) ||
@@ -1136,108 +1348,283 @@
         let pairOffset = 0;
         if (matching.length > 1) {
             const pos = matching.indexOf(allEdges[edgeIdx]);
-            pairOffset = pos % 2 === 0 ? -24 : 24;
+            pairOffset = pos % 2 === 0 ? -12 : 12;
+        }
+        const outOff = computePortStagger(allEdges, edgeIdx, fromNode.id, "from");
+        const inOff = computePortStagger(allEdges, edgeIdx, toNode.id, "to");
+        const offYFrom = Math.max(-fromNode.h * 0.3, Math.min(fromNode.h * 0.3, outOff + pairOffset));
+        const offYTo = Math.max(-toNode.h * 0.3, Math.min(toNode.h * 0.3, inOff + pairOffset));
+        const offXFrom = Math.max(-fromNode.w * 0.32, Math.min(fromNode.w * 0.32, outOff + pairOffset));
+        const offXTo = Math.max(-toNode.w * 0.32, Math.min(toNode.w * 0.32, inOff + pairOffset));
+
+        const candidates = [];
+        const laneShift = ((staggerIdx || 0) % 3 - 1) * 7;
+
+        const xOverlap =
+            Math.min(fromNode.x + fromNode.w, toNode.x + toNode.w) - Math.max(fromNode.x, toNode.x);
+        const horizontalGapRight = toNode.x - (fromNode.x + fromNode.w);
+        const horizontalGapLeft = fromNode.x - (toNode.x + toNode.w);
+
+        // 1. Vertical stack (top/bottom ports) when nodes share horizontal column space
+        if (xOverlap > 28) {
+            const goingDown = toNode.y >= fromNode.y;
+            const sy = goingDown ? fromNode.y + fromNode.h : fromNode.y;
+            const ey = goingDown ? toNode.y - 2 : toNode.y + toNode.h + 2;
+            const sx = Math.max(fromNode.x + 18, Math.min(fromNode.x + fromNode.w - 18, fromNode.x + fromNode.w / 2 + offXFrom));
+            const ex = Math.max(toNode.x + 18, Math.min(toNode.x + toNode.w - 18, toNode.x + toNode.w / 2 + offXTo));
+            if (Math.abs(sx - ex) < 4) {
+                candidates.push([
+                    { x: sx, y: sy },
+                    { x: sx, y: ey }
+                ]);
+            } else {
+                const midY = (sy + ey) / 2;
+                candidates.push([
+                    { x: sx, y: sy },
+                    { x: sx, y: midY },
+                    { x: ex, y: midY },
+                    { x: ex, y: ey }
+                ]);
+            }
+            // Also try C-curve around column via nearest clearX gap
+            corridors.clearXs.forEach((lx) => {
+                const x1 = lx < sx ? fromNode.x : fromNode.x + fromNode.w;
+                const x2 = lx < ex ? toNode.x - 2 : toNode.x + toNode.w + 2;
+                const y1 = fromNode.y + fromNode.h / 2 + offYFrom * 0.5;
+                const y2 = toNode.y + toNode.h / 2 + offYTo * 0.5;
+                candidates.push([
+                    { x: x1, y: y1 },
+                    { x: lx + laneShift * 0.6, y: y1 },
+                    { x: lx + laneShift * 0.6, y: y2 },
+                    { x: x2, y: y2 }
+                ]);
+            });
         }
 
-        const sameColumn = Math.abs(fromNode.x - toNode.x) < 40;
-        const leftToRight = toNode.x >= fromNode.x + fromNode.w - 12;
-
-        let x1, y1, x2, y2, cx1, cy1, cx2, cy2, mx, my;
-
-        if (sameColumn) {
-            const goingDown = toNode.y > fromNode.y;
-            x1 = fromNode.x + fromNode.w / 2 + pairOffset * 0.45;
-            y1 = goingDown ? fromNode.y + fromNode.h : fromNode.y;
-            x2 = toNode.x + toNode.w / 2 + pairOffset * 0.45;
-            y2 = goingDown ? toNode.y - 5 : toNode.y + toNode.h + 5;
-            const curveX = pairOffset !== 0 ? pairOffset * 1.4 : 0;
-            cx1 = x1 + curveX;
-            cy1 = (y1 + y2) / 2;
-            cx2 = x2 + curveX;
-            cy2 = (y1 + y2) / 2;
-        } else if (leftToRight) {
-            x1 = fromNode.x + fromNode.w;
-            y1 = fromNode.y + fromNode.h / 2 + pairOffset * 0.25;
-            x2 = toNode.x - 5;
-            y2 = toNode.y + toNode.h / 2 + pairOffset * 0.25;
-
-            const span = toNode.x - (fromNode.x + fromNode.w);
-            if (span > 90) {
-                // Edge skips across an intermediate column: find clear horizontal corridor
-                const minX = fromNode.x + fromNode.w;
-                const maxX = toNode.x;
-                const blockers = allNodes.filter(
-                    (n) => n.id !== fromNode.id && n.id !== toNode.id && n.x + n.w > minX + 4 && n.x < maxX - 4
-                );
-                const avgY = (y1 + y2) / 2;
-                const directBlocked = blockers.some((b) => avgY >= b.y - 12 && avgY <= b.y + b.h + 12);
-                if (directBlocked) {
-                    const candidates = [152, 266, 398, 42];
-                    const clearY =
-                        candidates.find((cy) => !blockers.some((b) => cy >= b.y - 14 && cy <= b.y + b.h + 14)) ||
-                        404;
-                    cx1 = x1 + (x2 - x1) * 0.28;
-                    cy1 = clearY;
-                    cx2 = x1 + (x2 - x1) * 0.72;
-                    cy2 = clearY;
-                } else {
-                    cx1 = (x1 + x2) / 2;
-                    cy1 = y1 + pairOffset;
-                    cx2 = (x1 + x2) / 2;
-                    cy2 = y2 + pairOffset;
+        // 2. Direct H -> V -> H when nodes sit cleanly left-to-right or right-to-left
+        if (horizontalGapRight >= 16) {
+            const x1 = fromNode.x + fromNode.w;
+            const y1 = fromNode.y + fromNode.h / 2 + offYFrom * 0.55;
+            const x2 = toNode.x - 2;
+            const y2 = toNode.y + toNode.h / 2 + offYTo * 0.55;
+            const midX = (x1 + x2) / 2 + laneShift * 0.5;
+            candidates.push([
+                { x: x1, y: y1 },
+                { x: midX, y: y1 },
+                { x: midX, y: y2 },
+                { x: x2, y: y2 }
+            ]);
+            corridors.clearXs.forEach((lx) => {
+                if (lx > x1 + 8 && lx < x2 - 8) {
+                    candidates.push([
+                        { x: x1, y: y1 },
+                        { x: lx + laneShift * 0.5, y: y1 },
+                        { x: lx + laneShift * 0.5, y: y2 },
+                        { x: x2, y: y2 }
+                    ]);
                 }
-            } else {
-                cx1 = (x1 + x2) / 2;
-                cy1 = y1 + pairOffset;
-                cx2 = (x1 + x2) / 2;
-                cy2 = y2 + pairOffset;
+            });
+        } else if (horizontalGapLeft >= 16) {
+            const x1 = fromNode.x;
+            const y1 = fromNode.y + fromNode.h / 2 + offYFrom * 0.55;
+            const x2 = toNode.x + toNode.w + 2;
+            const y2 = toNode.y + toNode.h / 2 + offYTo * 0.55;
+            const midX = (x1 + x2) / 2 + laneShift * 0.5;
+            candidates.push([
+                { x: x1, y: y1 },
+                { x: midX, y: y1 },
+                { x: midX, y: y2 },
+                { x: x2, y: y2 }
+            ]);
+        }
+
+        // 3. Corridor detour V -> H -> V via clear horizontal Y lanes (ideal for skip-column & feedback arcs)
+        corridors.clearYs.forEach((baseLy) => {
+            [baseLy, baseLy + 8, baseLy - 8].forEach((ly) => {
+                if (ly < b.vy + 10 || ly > b.vy + b.vh - 10) return;
+                const exitBottom = ly >= fromNode.y + fromNode.h;
+                const exitTop = ly <= fromNode.y;
+                if (exitBottom || exitTop) {
+                    const sx = Math.max(fromNode.x + 18, Math.min(fromNode.x + fromNode.w - 18, fromNode.x + fromNode.w / 2 + offXFrom));
+                    const sy = exitBottom ? fromNode.y + fromNode.h : fromNode.y;
+                    const enterTop = ly <= toNode.y;
+                    const enterBottom = ly >= toNode.y + toNode.h;
+                    if (enterTop || enterBottom) {
+                        const ex = Math.max(toNode.x + 18, Math.min(toNode.x + toNode.w - 18, toNode.x + toNode.w / 2 + offXTo));
+                        const ey = enterTop ? toNode.y - 2 : toNode.y + toNode.h + 2;
+                        candidates.push([
+                            { x: sx, y: sy },
+                            { x: sx, y: ly },
+                            { x: ex, y: ly },
+                            { x: ex, y: ey }
+                        ]);
+                    }
+                }
+            });
+        });
+
+        // 4. Fallback 5-segment H -> V -> H -> V -> H through column gaps into a clear Y lane
+        corridors.clearYs.forEach((ly) => {
+            const x1 = toNode.x >= fromNode.x ? fromNode.x + fromNode.w : fromNode.x;
+            const y1 = fromNode.y + fromNode.h / 2 + offYFrom * 0.4;
+            const x2 = toNode.x >= fromNode.x ? toNode.x - 2 : toNode.x + toNode.w + 2;
+            const y2 = toNode.y + toNode.h / 2 + offYTo * 0.4;
+            const nearX1 = corridors.clearXs
+                .filter((x) => Math.abs(x - x1) < 120)
+                .sort((a, c) => Math.abs(a - x1) - Math.abs(c - x1))[0];
+            const nearX2 = corridors.clearXs
+                .filter((x) => Math.abs(x - x2) < 120)
+                .sort((a, c) => Math.abs(a - x2) - Math.abs(c - x2))[0];
+            if (nearX1 !== undefined && nearX2 !== undefined) {
+                candidates.push([
+                    { x: x1, y: y1 },
+                    { x: nearX1, y: y1 },
+                    { x: nearX1, y: ly },
+                    { x: nearX2, y: ly },
+                    { x: nearX2, y: y2 },
+                    { x: x2, y: y2 }
+                ]);
             }
-        } else {
-            // Right-to-left return / feedback / response flow
-            const minX = toNode.x + toNode.w;
-            const maxX = fromNode.x;
-            const blockers = allNodes.filter(
-                (n) => n.id !== fromNode.id && n.id !== toNode.id && n.x + n.w > minX + 4 && n.x < maxX - 4
-            );
+        });
 
-            if (maxX - minX < 90 && Math.abs(fromNode.y - toNode.y) > 40) {
-                x1 = fromNode.x;
-                y1 = fromNode.y + fromNode.h * 0.65;
-                x2 = toNode.x + toNode.w + 5;
-                y2 = toNode.y + toNode.h * 0.65;
-                cx1 = (x1 + x2) / 2;
-                cy1 = y1;
-                cx2 = (x1 + x2) / 2;
-                cy2 = y2;
-            } else {
-                const useBottom = fromNode.y + toNode.y >= 300;
-                const candidates = useBottom ? [404, 266, 152, 42] : [152, 404, 266, 42];
-                const clearY =
-                    candidates.find((cy) => !blockers.some((b) => cy >= b.y - 14 && cy <= b.y + b.h + 14)) ||
-                    408;
+        let bestPts = candidates[0] || [
+            { x: fromNode.x + fromNode.w / 2, y: fromNode.y + fromNode.h / 2 },
+            { x: toNode.x + toNode.w / 2, y: toNode.y + toNode.h / 2 }
+        ];
+        let bestScore = Infinity;
 
-                const anchorBottom = clearY > Math.max(fromNode.y, toNode.y);
-                x1 = fromNode.x + (anchorBottom ? fromNode.w * 0.45 : 0);
-                y1 = anchorBottom ? fromNode.y + fromNode.h : fromNode.y + fromNode.h * 0.75;
-                x2 = toNode.x + (anchorBottom ? toNode.w * 0.55 : toNode.w + 5);
-                y2 = anchorBottom ? toNode.y + toNode.h + 5 : toNode.y + toNode.h * 0.75;
+        candidates.forEach((cand) => {
+            const sc = scoreOrthoCandidate(cand, fromNode, toNode, allNodes, b, usedLanes);
+            if (sc < bestScore) {
+                bestScore = sc;
+                bestPts = cand;
+            }
+        });
 
-                cx1 = x1 + (x2 - x1) * 0.25;
-                cy1 = clearY;
-                cx2 = x1 + (x2 - x1) * 0.75;
-                cy2 = clearY;
+        const simplified = simplifyOrthoPoints(bestPts);
+        if (usedLanes) {
+            for (let i = 0; i < simplified.length - 1; i++) {
+                const a = simplified[i];
+                const c = simplified[i + 1];
+                if (Math.abs(a.y - c.y) < 0.5) {
+                    usedLanes.push({ horiz: true, coord: a.y, min: Math.min(a.x, c.x), max: Math.max(a.x, c.x) });
+                } else if (Math.abs(a.x - c.x) < 0.5) {
+                    usedLanes.push({ horiz: false, coord: a.x, min: Math.min(a.y, c.y), max: Math.max(a.y, c.y) });
+                }
             }
         }
 
-        // Exact cubic Bezier midpoint t = 0.5
-        mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
-        my = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
+        // Longest segment midpoint as baseline anchor
+        let longestIdx = 0;
+        let longestLen = -1;
+        for (let i = 0; i < simplified.length - 1; i++) {
+            const len = Math.hypot(simplified[i + 1].x - simplified[i].x, simplified[i + 1].y - simplified[i].y);
+            if (len > longestLen) {
+                longestLen = len;
+                longestIdx = i;
+            }
+        }
+        const mx = (simplified[longestIdx].x + simplified[longestIdx + 1].x) / 2;
+        const my = (simplified[longestIdx].y + simplified[longestIdx + 1].y) / 2;
 
         return {
-            d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx1.toFixed(1)} ${cy1.toFixed(1)}, ${cx2.toFixed(1)} ${cy2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+            d: pointsToRoundedSvgPath(simplified, 8),
+            pts: simplified,
             mx,
             my
         };
+    }
+
+    function placeEdgeLabel(pts, labelText, allNodes, placedLabels, bounds) {
+        const cleanLabel = labelText ? String(labelText) : "";
+        const fullW = cleanLabel ? Math.max(54, cleanLabel.length * 5.6 + 26) : 20;
+        const compactW = 20;
+        const boxH = 19;
+
+        const segments = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i];
+            const b = pts[i + 1];
+            const len = Math.hypot(b.x - a.x, b.y - a.y);
+            segments.push({ a, b, len, isHoriz: Math.abs(a.y - b.y) < 0.5 });
+        }
+        segments.sort((s1, s2) => {
+            if (s1.isHoriz !== s2.isHoriz) return s1.isHoriz ? -1 : 1;
+            return s2.len - s1.len;
+        });
+
+        function boxFree(cx, cy, w, h) {
+            const x1 = cx - w / 2;
+            const x2 = cx + w / 2;
+            const y1 = cy - h / 2;
+            const y2 = cy + h / 2;
+            if (x1 < bounds.vx + 4 || x2 > bounds.vx + bounds.vw - 4 || y1 < bounds.vy + 4 || y2 > bounds.vy + bounds.vh - 4) {
+                return false;
+            }
+            for (let i = 0; i < allNodes.length; i++) {
+                const n = allNodes[i];
+                if (x2 > n.x - 2 && x1 < n.x + n.w + 2 && y2 > n.y - 2 && y1 < n.y + n.h + 2) {
+                    return false;
+                }
+            }
+            for (let i = 0; i < placedLabels.length; i++) {
+                const l = placedLabels[i];
+                if (x2 > l.x1 - 2 && x1 < l.x2 + 2 && y2 > l.y1 - 2 && y1 < l.y2 + 2) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        const tFractions = [0.5, 0.35, 0.65, 0.22, 0.78];
+        const perpOffsets = [0, -12, 12, -22, 22];
+
+        // Pass 1: try placing full pill without hitting any node or label
+        if (cleanLabel) {
+            for (let si = 0; si < segments.length; si++) {
+                const seg = segments[si];
+                if (seg.len < 24) continue;
+                for (let ti = 0; ti < tFractions.length; ti++) {
+                    const t = tFractions[ti];
+                    const bx = seg.a.x + (seg.b.x - seg.a.x) * t;
+                    const by = seg.a.y + (seg.b.y - seg.a.y) * t;
+                    for (let pi = 0; pi < perpOffsets.length; pi++) {
+                        const off = perpOffsets[pi];
+                        const cx = seg.isHoriz ? bx : bx + off;
+                        const cy = seg.isHoriz ? by + off : by;
+                        if (boxFree(cx, cy, fullW, boxH)) {
+                            placedLabels.push({ x1: cx - fullW / 2, x2: cx + fullW / 2, y1: cy - boxH / 2, y2: cy + boxH / 2 });
+                            return { cx, cy, w: fullW, showText: true };
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pass 2: compact numbered step circle in tight gaps (hover/title retains full text)
+        for (let si = 0; si < segments.length; si++) {
+            const seg = segments[si];
+            for (let ti = 0; ti < tFractions.length; ti++) {
+                const t = tFractions[ti];
+                const bx = seg.a.x + (seg.b.x - seg.a.x) * t;
+                const by = seg.a.y + (seg.b.y - seg.a.y) * t;
+                for (let pi = 0; pi < perpOffsets.length; pi++) {
+                    const off = perpOffsets[pi];
+                    const cx = seg.isHoriz ? bx : bx + off;
+                    const cy = seg.isHoriz ? by + off : by;
+                    if (boxFree(cx, cy, compactW, compactW)) {
+                        placedLabels.push({ x1: cx - compactW / 2, x2: cx + compactW / 2, y1: cy - compactW / 2, y2: cy + compactW / 2 });
+                        return { cx, cy, w: compactW, showText: false };
+                    }
+                }
+            }
+        }
+
+        const fallback = segments[0] || { a: pts[0], b: pts[pts.length - 1] };
+        const cx = (fallback.a.x + fallback.b.x) / 2;
+        const cy = (fallback.a.y + fallback.b.y) / 2;
+        placedLabels.push({ x1: cx - compactW / 2, x2: cx + compactW / 2, y1: cy - compactW / 2, y2: cy + compactW / 2 });
+        return { cx, cy, w: compactW, showText: false };
     }
 
     function splitNodeTitle(title, maxChars) {
@@ -1283,39 +1670,69 @@
             )
             .join("");
 
-        const edgesSvg = (diag.edges || [])
-            .map((edge, idx) => {
-                const fromNode = nodeMap[edge.from];
-                const toNode = nodeMap[edge.to];
-                if (!fromNode || !toNode) return "";
-                const geom = buildCaseEdgeGeometry(fromNode, toNode, idx, diag.edges, diag.nodes);
-                const kind = edge.kind || "sync";
-                const markerId =
-                    kind === "async"
-                        ? `url(#${prefix}-arrow-async)`
-                        : kind === "fallback"
-                        ? `url(#${prefix}-arrow-fallback)`
-                        : `url(#${prefix}-arrow-sync)`;
-                const isConnected = edge.from === resolvedId || edge.to === resolvedId;
-                const labelText = edge.label ? String(edge.label) : "";
-                const pillW = Math.max(54, labelText.length * 6.0 + 32);
+        const vb = parseDiagramViewBox(diag.viewBox || "0 0 960 440");
+        const usedLanes = [];
+        const placedLabels = [];
+        const edgePaths = [];
+        const edgeLabels = [];
 
-                return `
+        (diag.edges || []).forEach((edge, idx) => {
+            const fromNode = nodeMap[edge.from];
+            const toNode = nodeMap[edge.to];
+            if (!fromNode || !toNode) return;
+
+            const geom = buildCaseEdgeGeometry(
+                fromNode,
+                toNode,
+                idx,
+                diag.edges,
+                diag.nodes,
+                vb,
+                usedLanes,
+                idx
+            );
+            const kind = edge.kind || "sync";
+            const markerId =
+                kind === "async"
+                    ? `url(#${prefix}-arrow-async)`
+                    : kind === "fallback"
+                    ? `url(#${prefix}-arrow-fallback)`
+                    : `url(#${prefix}-arrow-sync)`;
+            const isConnected = edge.from === resolvedId || edge.to === resolvedId;
+            const labelText = edge.label ? String(edge.label) : "";
+            const lbl = placeEdgeLabel(geom.pts, labelText, diag.nodes, placedLabels, vb);
+            const titleTooltip = `${edge.step ? edge.step + ": " : ""}${labelText || fromNode.title + " -> " + toNode.title}`;
+
+            edgePaths.push(`
           <g class="case-edge-group ${isConnected ? "is-highlighted" : ""}">
-            <path class="case-edge kind-${escapeHtml(kind)}" d="${geom.d}" marker-end="${markerId}" />
-            <g transform="translate(${geom.mx.toFixed(1)}, ${geom.my.toFixed(1)})">
-              ${
-                  labelText
-                      ? `<rect x="${(-pillW / 2 - 2).toFixed(1)}" y="-9.5" width="${pillW.toFixed(1)}" height="19" rx="9.5" class="edge-label-pill kind-${escapeHtml(kind)}" />
-                         <text x="9" y="3.5" class="edge-label-text">${escapeHtml(labelText)}</text>`
-                      : ""
-              }
-              <circle cx="${labelText ? (-pillW / 2 + 4).toFixed(1) : "0"}" cy="0" r="10" class="edge-step-circle kind-${escapeHtml(kind)}" />
-              <text x="${labelText ? (-pillW / 2 + 4).toFixed(1) : "0"}" y="3.5" class="edge-step-num">${escapeHtml(edge.step)}</text>
-            </g>
-          </g>`;
-            })
-            .join("");
+            <path class="case-edge kind-${escapeHtml(kind)}" d="${geom.d}" marker-end="${markerId}">
+              <title>${escapeHtml(titleTooltip)}</title>
+            </path>
+          </g>`);
+
+            if (lbl.showText && labelText) {
+                const circleCx = -lbl.w / 2 + 10;
+                const textX = 8;
+                edgeLabels.push(`
+          <g class="case-edge-label ${isConnected ? "is-highlighted" : ""}" transform="translate(${lbl.cx.toFixed(1)}, ${lbl.cy.toFixed(1)})">
+            <title>${escapeHtml(titleTooltip)}</title>
+            <rect x="${(-lbl.w / 2).toFixed(1)}" y="-9.5" width="${lbl.w.toFixed(1)}" height="19" rx="9.5" class="edge-label-pill kind-${escapeHtml(kind)}" />
+            <circle cx="${circleCx.toFixed(1)}" cy="0" r="8.5" class="edge-step-circle kind-${escapeHtml(kind)}" />
+            <text x="${circleCx.toFixed(1)}" y="3.2" class="edge-step-num">${escapeHtml(edge.step)}</text>
+            <text x="${textX}" y="3.2" class="edge-label-text">${escapeHtml(labelText)}</text>
+          </g>`);
+            } else {
+                edgeLabels.push(`
+          <g class="case-edge-label ${isConnected ? "is-highlighted" : ""}" transform="translate(${lbl.cx.toFixed(1)}, ${lbl.cy.toFixed(1)})">
+            <title>${escapeHtml(titleTooltip)}</title>
+            <circle cx="0" cy="0" r="9" class="edge-step-circle kind-${escapeHtml(kind)}" />
+            <text x="0" y="3.2" class="edge-step-num">${escapeHtml(edge.step)}</text>
+          </g>`);
+            }
+        });
+
+        const edgePathsSvg = edgePaths.join("");
+        const edgeLabelsSvg = edgeLabels.join("");
 
         const nodesSvg = (diag.nodes || [])
             .map((node) => {
@@ -1359,19 +1776,20 @@
         <div class="case-diagram-canvas">
           <svg class="case-diagram-svg" viewBox="${escapeHtml(diag.viewBox || "0 0 960 440")}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="System Architecture Diagram">
             <defs>
-              <marker id="${prefix}-arrow-sync" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <marker id="${prefix}-arrow-sync" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
                 <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="arrow-head kind-sync" />
               </marker>
-              <marker id="${prefix}-arrow-async" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <marker id="${prefix}-arrow-async" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
                 <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="arrow-head kind-async" />
               </marker>
-              <marker id="${prefix}-arrow-fallback" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <marker id="${prefix}-arrow-fallback" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
                 <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="arrow-head kind-fallback" />
               </marker>
             </defs>
             ${zonesSvg}
-            ${edgesSvg}
+            ${edgePathsSvg}
             ${nodesSvg}
+            ${edgeLabelsSvg}
           </svg>
         </div>
 
@@ -2876,23 +3294,36 @@
             nodeMap[n.id] = n;
         });
 
-        // Build SVG Diagram
-        const edgesSvg = SANDBOX_EDGES.map((edge) => {
+        const sbBounds = { vx: 0, vy: 0, vw: 1040, vh: 395 };
+        const sbUsedLanes = [];
+        // Build SVG Diagram with clean orthogonal port-to-port arrows
+        const edgesSvg = SANDBOX_EDGES.map((edge, idx) => {
             const a = nodeMap[edge.from];
             const b = nodeMap[edge.to];
-            const c = getEdgeCoords(a, b);
-            const midX = (c.x1 + c.x2) / 2;
-            const d = `M ${c.x1} ${c.y1} C ${midX} ${c.y1}, ${midX} ${c.y2}, ${c.x2} ${c.y2}`;
+            const geom = buildCaseEdgeGeometry(
+                a,
+                b,
+                idx,
+                SANDBOX_EDGES,
+                SANDBOX_NODES,
+                sbBounds,
+                sbUsedLanes,
+                idx
+            );
 
             let cls = "arch-edge";
+            let markerId = "url(#sb-arrow-default)";
             if (currentHop && currentHop.edge === edge.id) {
                 cls += " is-active";
+                markerId = "url(#sb-arrow-active)";
             } else if (scenario.nodeStates[edge.to] === "failed") {
                 cls += " is-failed";
+                markerId = "url(#sb-arrow-failed)";
             } else if (scenario.nodeStates[edge.to] === "degraded") {
                 cls += " is-degraded";
+                markerId = "url(#sb-arrow-degraded)";
             }
-            return `<path class="${cls}" d="${d}" />`;
+            return `<path class="${cls}" d="${geom.d}" marker-end="${markerId}" />`;
         }).join("");
 
         const nodesSvg = SANDBOX_NODES.map((node) => {
@@ -2924,6 +3355,20 @@
         if (diagramEl) {
             diagramEl.innerHTML = `
         <svg class="diagram-svg" viewBox="0 0 1040 395" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="AI System Architecture Diagram">
+          <defs>
+            <marker id="sb-arrow-default" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="sb-arrow-head default" />
+            </marker>
+            <marker id="sb-arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="sb-arrow-head active" />
+            </marker>
+            <marker id="sb-arrow-degraded" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="sb-arrow-head degraded" />
+            </marker>
+            <marker id="sb-arrow-failed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="sb-arrow-head failed" />
+            </marker>
+          </defs>
           ${edgesSvg}
           ${nodesSvg}
         </svg>`;
