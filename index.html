@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>AI System Design &amp; Architecture Field Guide (HLD &amp; LLD)</title>
+    <link rel="stylesheet" href="styles.css" />
+    <!-- Load datasets first, then application logic (file:// safe, no ES modules) -->
+    <script src="data-foundations.js" defer></script>
+    <script src="data-cases.js" defer></script>
+    <script src="glossary.js" defer></script>
+    <script src="diagrams.js" defer></script>
+    <script src="app.js" defer></script>
+</head>
+
+<body>
+    <a class="skip-link" href="#mainContent">Skip to main content</a>
+
+    <div class="app-shell">
+        <!-- =========================================================
+             LEFT SIDE NAVIGATION (Starts from very top of page)
+        ========================================================== -->
+        <aside id="appSidebar" class="app-sidebar" aria-label="Primary guide navigation">
+            <div class="sidebar-header">
+                <a href="#/overview" class="brand sidebar-brand" data-route="#/overview">
+                    <div class="brand-mark" aria-hidden="true">AI</div>
+                    <div class="brand-text">
+                        <span class="brand-title">AI System Design</span>
+                        <span class="brand-subtitle">End-to-End Field Guide</span>
+                    </div>
+                </a>
+                <button type="button" id="sidebarCloseBtn" class="icon-btn-lg sidebar-close-btn"
+                    aria-label="Close navigation menu">&times;</button>
+            </div>
+
+            <div class="sidebar-tools">
+                <div class="search-box" role="search">
+                    <label for="globalSearch" class="sr-only">Search modules, case studies, quizzes, and glossary</label>
+                    <span class="search-icon" aria-hidden="true">&#8981;</span>
+                    <input type="search" id="globalSearch" placeholder="Search guide..."
+                        autocomplete="off" />
+                    <kbd class="search-kbd" id="searchKbdHint" aria-hidden="true">/</kbd>
+                    <button type="button" id="clearSearchBtn" class="icon-btn hidden"
+                        aria-label="Clear search">&times;</button>
+                </div>
+
+                <div class="sidebar-progress" title="Tracked locally in browser storage">
+                    <div class="progress-meta-row">
+                        <span class="progress-label">Curriculum Progress</span>
+                        <span id="completionCounter" class="progress-text">0 / 0 (0%)</span>
+                    </div>
+                    <div class="progress-bar-track" aria-hidden="true">
+                        <div id="completionBarFill" class="progress-bar-fill" style="width: 0%;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <nav id="sidebarNav" class="sidebar-nav" aria-label="Curriculum sections and child pages"></nav>
+        </aside>
+
+        <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
+        <!-- =========================================================
+             RIGHT WORKSPACE (Top Breadcrumb Bar + Active Page View)
+        ========================================================== -->
+        <div class="app-workspace">
+            <header class="workspace-topbar" role="banner">
+                <div class="topbar-left">
+                    <button type="button" id="mobileMenuBtn" class="control-btn mobile-menu-btn"
+                        aria-label="Open navigation menu" aria-expanded="false">
+                        <span aria-hidden="true">&#9776;</span>
+                        <span>Menu</span>
+                    </button>
+                    <nav id="pageBreadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+                </div>
+
+                <div class="topbar-actions">
+                    <button type="button" id="motionToggle" class="control-btn" aria-pressed="false"
+                        title="Toggle reduced motion animations">
+                        <span aria-hidden="true">&#10022;</span>
+                        <span class="btn-label">Motion: On</span>
+                    </button>
+
+                    <button type="button" id="themeToggle" class="control-btn" aria-pressed="false"
+                        title="Switch light or dark theme">
+                        <span id="themeIcon" aria-hidden="true">&#9790;</span>
+                        <span class="btn-label">Dark</span>
+                    </button>
+                </div>
+            </header>
+
+            <main id="mainContent" class="workspace-main">
+                <!-- PAGE: OVERVIEW -->
+                <section id="page-overview" class="page-view">
+                    <header class="doc-masthead" aria-label="Field guide summary">
+                        <div class="masthead-top">
+                            <span class="eyebrow">Engineering Reference &bull; HLD &amp; LLD</span>
+                            <div class="storage-actions">
+                                <button type="button" id="exportProgressBtn" class="btn-secondary">Export Progress</button>
+                                <button type="button" id="resetProgressBtn" class="btn-ghost-danger">Reset</button>
+                            </div>
+                        </div>
+
+                        <h1>AI System Design &amp; Architecture Field Guide</h1>
+                        <p class="masthead-lead">
+                            A structured reference for production AI infrastructure&mdash;from token physics, KV-cache sizing,
+                            and hybrid RAG to 50k RPS multi-region distributed systems. Click any underlined
+                            <button type="button" class="inline-term-demo" data-term="KV Cache">technical term</button>
+                            anywhere for an instant plain-language breakdown.
+                        </p>
+
+                        <div class="masthead-footer">
+                            <div class="masthead-cta-row">
+                                <a href="#/primer/foundations" class="btn-primary" data-route="#/primer/foundations">Start with Primer &rarr;</a>
+                                <a href="#/labs/estimator" class="btn-secondary" data-route="#/labs/estimator">Open GPU Estimator</a>
+                            </div>
+                            <dl class="spec-strip" id="heroStats">
+                                <div><dt>HLD Modules</dt><dd id="statHldCount">0</dd></div>
+                                <div><dt>LLD Modules</dt><dd id="statLldCount">0</dd></div>
+                                <div><dt>Case Studies</dt><dd id="statCaseCount">0</dd></div>
+                                <div><dt>Glossary</dt><dd id="statGlossaryCount">0</dd></div>
+                            </dl>
+                        </div>
+                    </header>
+
+                    <div id="overviewDirectory" class="overview-directory"></div>
+                </section>
+
+                <!-- PAGE: PRIMER CHILD VIEW -->
+                <section id="page-primer" class="page-view hidden">
+                    <div id="primerPageContent"></div>
+                </section>
+
+                <!-- PAGE: SINGLE HLD / LLD MODULE VIEW -->
+                <section id="page-module" class="page-view hidden">
+                    <div id="modulePageContent"></div>
+                </section>
+
+                <!-- PAGE: INTERACTIVE CAPACITY, GPU & TOKEN-COST ESTIMATOR -->
+                <section id="page-estimator" class="page-view hidden" aria-labelledby="estimatorHeading">
+                    <div class="section-header">
+                        <div>
+                            <span class="section-kicker">Interactive Lab 1 &bull; Back-of-the-Envelope Math</span>
+                            <h2 id="estimatorHeading">Interactive AI Capacity, GPU &amp; Token-Cost Estimator</h2>
+                            <p class="section-desc">
+                                Adjust traffic, prompt/RAG sizes, caching, and latency targets to compute peak QPS,
+                                tokens/sec (TPS), monthly API vs. self-hosted GPU spend, KV-cache VRAM, and HNSW vector
+                                index RAM.
+                            </p>
+                        </div>
+                        <div class="preset-group" role="group" aria-label="Workload presets">
+                            <button type="button" class="preset-btn active" data-preset="enterprise-rag">Enterprise
+                                RAG</button>
+                            <button type="button" class="preset-btn" data-preset="consumer-chat">Consumer Chat</button>
+                            <button type="button" class="preset-btn" data-preset="coding-agent">Coding Agent</button>
+                            <button type="button" class="preset-btn" data-preset="voice-ai">Real-Time Voice</button>
+                        </div>
+                    </div>
+
+                    <div class="estimator-layout">
+                        <form id="estimatorForm" class="card estimator-inputs" autocomplete="off">
+                            <h3>Workload &amp; SLA Parameters</h3>
+                            <div class="input-grid">
+                                <div class="field">
+                                    <label for="estDau">Daily Active Users (DAU)</label>
+                                    <input type="number" id="estDau" min="100" max="50000000" step="1000"
+                                        value="50000" />
+                                    <span class="field-hint">Active users per 24h window</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estPromptsPerDay">Prompts / User / Day</label>
+                                    <input type="number" id="estPromptsPerDay" min="1" max="500" step="1" value="12" />
+                                    <span class="field-hint">Turns or agent runs per DAU</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estInputTokens">Avg Base Input Tokens</label>
+                                    <input type="number" id="estInputTokens" min="50" max="200000" step="50"
+                                        value="800" />
+                                    <span class="field-hint">System prompt + history + query</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estRagTokens">RAG Top-K Context Tokens</label>
+                                    <input type="number" id="estRagTokens" min="0" max="100000" step="100"
+                                        value="2400" />
+                                    <span class="field-hint">e.g. 6 chunks &times; 400 tokens</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estOutputTokens">Avg Output Tokens</label>
+                                    <input type="number" id="estOutputTokens" min="20" max="32000" step="20"
+                                        value="450" />
+                                    <span class="field-hint">Generated decode tokens / turn</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estCacheHit">Prompt / Semantic Cache Hit (%)</label>
+                                    <input type="range" id="estCacheHit" min="0" max="90" step="5" value="35" />
+                                    <span class="field-hint"><strong id="estCacheHitVal">35%</strong> prefix/cache hit
+                                        ratio</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estPeakFactor">Peak-to-Average Multiplier</label>
+                                    <input type="number" id="estPeakFactor" min="1" max="15" step="0.5" value="3.5" />
+                                    <span class="field-hint">Traffic burst ratio (typically 3x&ndash;5x)</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estTargetTtft">Target TTFT Budget (ms)</label>
+                                    <input type="number" id="estTargetTtft" min="100" max="5000" step="50"
+                                        value="800" />
+                                    <span class="field-hint">Time to First Token SLA</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estTargetP99">Target p99 End-to-End (ms)</label>
+                                    <input type="number" id="estTargetP99" min="500" max="60000" step="250"
+                                        value="12000" />
+                                    <span class="field-hint">Total response completion SLA</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estModelTier">Model Pricing &amp; Weight Profile</label>
+                                    <select id="estModelTier">
+                                        <option value="small">Fast / Small (~8B&ndash;14B | $0.20 in / $0.80 out per 1M)
+                                        </option>
+                                        <option value="mid" selected>Balanced / Mid (~70B | $1.50 in / $6.00 out per
+                                            1M)</option>
+                                        <option value="frontier">Frontier / Reasoning (~Large MoE | $5.00 in / $20.00
+                                            out per 1M)</option>
+                                    </select>
+                                    <span class="field-hint">Used for API cost &amp; KV-cache math</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estCorpusChunks">Indexed Vector Chunks (Millions)</label>
+                                    <input type="number" id="estCorpusChunks" min="0" max="500" step="0.5" value="10" />
+                                    <span class="field-hint">1536-dim float32 / HNSW graph sizing</span>
+                                </div>
+                                <div class="field">
+                                    <label for="estGpuHourly">Self-Hosted H100 80GB ($/hr)</label>
+                                    <input type="number" id="estGpuHourly" min="1" max="12" step="0.25" value="3.50" />
+                                    <span class="field-hint">On-demand / reserved GPU rate</span>
+                                </div>
+                            </div>
+                        </form>
+
+                        <div class="estimator-outputs">
+                            <div id="estimatorResults" class="estimator-kpi-grid" aria-live="polite"></div>
+                            <div id="estimatorSlaStatus" class="sla-banner"></div>
+                            <div id="estimatorFormulas" class="card formula-breakdown"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- PAGE: INTERACTIVE ARCHITECTURE & CHAOS SANDBOX -->
+                <section id="page-sandbox" class="page-view hidden" aria-labelledby="sandboxHeading">
+                    <div class="section-header">
+                        <div>
+                            <span class="section-kicker">Interactive Lab 2 &bull; Failure Simulation</span>
+                            <h2 id="sandboxHeading">Interactive AI Architecture &amp; Failure-Mode Sandbox</h2>
+                            <p class="section-desc">
+                                Step through a production RAG + Agentic LLM request hop-by-hop, inspect every
+                                component's contract and latency budget, and inject real AI production failures.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="sandbox-shell card">
+                        <div class="sandbox-toolbar">
+                            <div class="playback-controls" role="group" aria-label="Flow playback controls">
+                                <button type="button" id="sbPlayBtn" class="btn-primary">&#9654; Play Flow</button>
+                                <button type="button" id="sbPrevBtn" class="btn-secondary">&larr; Prev Hop</button>
+                                <button type="button" id="sbNextBtn" class="btn-secondary">Next Hop &rarr;</button>
+                                <button type="button" id="sbResetBtn" class="btn-secondary">Reset</button>
+                                <span id="sbHopBadge" class="hop-badge">Hop 1 / 9</span>
+                            </div>
+
+                            <div class="failure-toggles" id="failureToggles" role="group"
+                                aria-label="AI Failure mode toggles">
+                                <span class="toolbar-label">Inject Failure Mode:</span>
+                                <button type="button" class="failure-chip active" data-failure="healthy">Healthy
+                                    Baseline</button>
+                                <button type="button" class="failure-chip" data-failure="vram-thrashing">VRAM / KV-Cache
+                                    Thrash</button>
+                                <button type="button" class="failure-chip" data-failure="retrieval-drift">Retrieval Drift
+                                    / Stale Index</button>
+                                <button type="button" class="failure-chip" data-failure="prompt-injection">Prompt
+                                    Injection / Tool Loop</button>
+                                <button type="button" class="failure-chip" data-failure="provider-outage">Model Provider
+                                    Outage</button>
+                                <button type="button" class="failure-chip" data-failure="hot-tenant">Hot Tenant / Budget
+                                    Spike</button>
+                            </div>
+                        </div>
+
+                        <div class="sandbox-body">
+                            <div class="diagram-stage">
+                                <div id="sandboxDiagram" class="diagram-canvas" role="region"
+                                    aria-label="Interactive AI architecture diagram"></div>
+                                <div class="diagram-legend">
+                                    <span><i class="legend-dot normal"></i> Healthy Node</span>
+                                    <span><i class="legend-dot active"></i> Active Hop</span>
+                                    <span><i class="legend-dot degraded"></i> Degraded / Fallback</span>
+                                    <span><i class="legend-dot failed"></i> Fault Origin</span>
+                                </div>
+                            </div>
+
+                            <aside id="sandboxInspector" class="sandbox-inspector" aria-live="polite"></aside>
+                        </div>
+
+                        <div class="sandbox-trace-bar">
+                            <div class="trace-header">
+                                <strong>Simulated Distributed Trace &amp; Token Stream</strong>
+                                <span id="sandboxLatencySummary" class="trace-summary">TTFT: 420ms &bull; E2E: 2,180ms
+                                    &bull; Status: 200 OK</span>
+                            </div>
+                            <div id="sandboxTraceTimeline" class="trace-timeline"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- PAGE: CASE STUDIES INDEX -->
+                <section id="page-cases-index" class="page-view hidden" aria-labelledby="casesHeading">
+                    <div class="section-header">
+                        <div>
+                            <span class="section-kicker">Production Blueprints &bull; All Systems</span>
+                            <h2 id="casesHeading">17 Real-World AI System Case Studies</h2>
+                            <p class="section-desc">
+                                Filter by topic or choose any system from the cards or left sidebar to open its full
+                                dedicated architecture page.
+                            </p>
+                        </div>
+                        <div class="section-meta" id="casesSectionMeta"></div>
+                    </div>
+
+                    <div class="topic-filters" id="topicFilters" role="group" aria-label="Filter case studies by topic"
+                        style="margin-bottom: 1rem;">
+                        <button type="button" class="filter-chip active" data-tag="All">All</button>
+                        <button type="button" class="filter-chip" data-tag="Inference">Inference</button>
+                        <button type="button" class="filter-chip" data-tag="RAG">RAG</button>
+                        <button type="button" class="filter-chip" data-tag="Agents">Agents</button>
+                        <button type="button" class="filter-chip" data-tag="LLD">LLD</button>
+                        <button type="button" class="filter-chip" data-tag="Safety & Evals">Safety &amp; Evals</button>
+                        <button type="button" class="filter-chip" data-tag="Infra & Cost">Infra &amp; Cost</button>
+                    </div>
+
+                    <div id="caseStudiesGrid" class="cases-grid"></div>
+                </section>
+
+                <!-- PAGE: SINGLE CASE STUDY FULL PAGE -->
+                <section id="page-case-detail" class="page-view hidden">
+                    <div id="caseDetailPageContent"></div>
+                </section>
+
+                <!-- PAGE: PRACTICE QUIZZES (FILTERED BY CHILD TOPIC) -->
+                <section id="page-quiz" class="page-view hidden" aria-labelledby="quizHeading">
+                    <div class="section-header">
+                        <div>
+                            <span class="section-kicker" id="quizKicker">Active Recall Lab</span>
+                            <h2 id="quizHeading">AI System Design Self-Check Quizzes</h2>
+                            <p class="section-desc">
+                                Test your architectural intuition on GPU sizing, RAG failure modes, distributed
+                                resilience, and agent security.
+                            </p>
+                        </div>
+                        <div class="quiz-controls">
+                            <span class="section-meta" id="quizScoreMeta">0 / 0 Answered</span>
+                            <button type="button" id="resetQuizBtn" class="btn-secondary">Reset Quiz</button>
+                        </div>
+                    </div>
+                    <div id="quizContainer" class="quiz-grid"></div>
+                </section>
+
+                <!-- PAGE: GLOSSARY (FILTERED BY CHILD CATEGORY) -->
+                <section id="page-glossary" class="page-view hidden" aria-labelledby="glossaryHeading">
+                    <div class="section-header">
+                        <div>
+                            <span class="section-kicker" id="glossaryKicker">Student-Friendly Reference</span>
+                            <h2 id="glossaryHeading">Technical Terms, Acronyms &amp; Protocol Glossary</h2>
+                            <p class="section-desc">
+                                Detailed explanations with full acronym expansions, everyday CS analogies, step-by-step
+                                mechanics, and production examples.
+                            </p>
+                        </div>
+                        <div class="glossary-controls">
+                            <span class="section-meta" id="glossarySectionMeta"></span>
+                        </div>
+                    </div>
+                    <div id="glossaryContainer" class="glossary-grid"></div>
+                </section>
+
+                <!-- PAGE: GLOBAL SEARCH RESULTS -->
+                <section id="page-search" class="page-view hidden" aria-labelledby="searchHeading">
+                    <div class="section-header">
+                        <div>
+                            <span class="section-kicker">Cross-Guide Search</span>
+                            <h2 id="searchHeading">Search Results</h2>
+                            <p class="section-desc" id="searchSummaryDesc">Matching pages across modules, case studies,
+                                quizzes, and glossary.</p>
+                        </div>
+                        <button type="button" id="exitSearchBtn" class="btn-secondary">Back to Page</button>
+                    </div>
+                    <div id="searchResultsContainer" class="search-results-stack"></div>
+                </section>
+
+                <!-- PREVIOUS / NEXT PAGE PAGINATION FOOTER -->
+                <nav id="pagePagination" class="page-pagination" aria-label="Previous and next pages"></nav>
+            </main>
+
+            <footer class="site-footer">
+                <div class="footer-inner">
+                    <p>AI System Design &amp; Architecture Field Guide &mdash; Self-contained offline reference.
+                        Progress and notes persist in your browser's <code>localStorage</code>.</p>
+                    <a href="#mainContent" id="backToTopLink">Back to top &uarr;</a>
+                </div>
+            </footer>
+        </div>
+    </div>
+
+    <!-- =========================================================
+       INLINE TERM QUICK-EXPLAINER MODAL (Available on any page)
+    ========================================================== -->
+    <div id="termModalBackdrop" class="modal-backdrop hidden" aria-hidden="true">
+        <div id="termDetailModal" class="term-dialog" role="dialog" aria-modal="true" aria-labelledby="termModalTitle">
+            <div class="term-dialog-header">
+                <div>
+                    <span id="termModalCategory" class="tag-badge"></span>
+                    <h3 id="termModalTitle">Technical Term</h3>
+                </div>
+                <button type="button" id="termModalCloseBtn" class="icon-btn-lg"
+                    aria-label="Close term definition">&times;</button>
+            </div>
+            <div id="termModalBody" class="term-dialog-body"></div>
+        </div>
+    </div>
+</body>
+
+</html>
